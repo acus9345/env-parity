@@ -74,6 +74,27 @@ test("reports an unterminated quote", () => {
   assert.match(issues[0].message, /closing " is missing/);
 });
 
+test("a comment after an empty value is not the value", () => {
+  assert.deepEqual(plain(parseEnv("A= # fill me in\nB=\t# note\nC=1")), { A: "", B: "", C: "1" });
+});
+
+test("a backslash before the closing quote is not an escaped quote", () => {
+  const { values, issues } = parseEnvDetailed('DIR="C:\\dir\\" # note\nB="x"\nC="C:\\Users"');
+  assert.deepEqual(plain(values), { DIR: "C:\\dir\\", B: "x", C: "C:\\Users" });
+  assert.deepEqual(issues, []);
+  assert.equal(parseEnv('A="say \\"hi\\"\nbye"').A, 'say "hi"\nbye');
+});
+
+test("an unterminated quote does not swallow the next variable", () => {
+  const { values, issues } = parseEnvDetailed('A="oops\nB="x"\nC=3');
+  assert.deepEqual(plain(values), { A: "oops", B: "x", C: "3" });
+  assert.deepEqual(issues.map((i) => i.line), [1]);
+});
+
+test("keeps spaces at the end of a line in a multi-line value", () => {
+  assert.equal(parseEnv('A="one  \ntwo"  ').A, "one  \ntwo");
+});
+
 test("__proto__ is stored as a normal key", () => {
   const env = parseEnv("__proto__=x\nconstructor=y");
   assert.equal(Object.keys(env).length, 2);

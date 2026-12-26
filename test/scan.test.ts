@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
@@ -50,7 +50,42 @@ describe("findEnvUses()", () => {
   });
 });
 
+describe("findEnvUses() details", () => {
+  const keys = (code: string) => findEnvUses(code, "a.tsx").uses.map((u) => u.key);
+
+  it("finds optional chaining", () => {
+    assert.deepEqual(keys('process.env?.A;\nimport.meta.env?.["B"];'), ["A", "B"]);
+    assert.deepEqual(findEnvUses('"use client";\nprocess.env?.[k];', "c.tsx").dynamicClient, ["c.tsx:2"]);
+  });
+
+  it("doesn't count writes, or properties of a variable's value", () => {
+    assert.deepEqual(keys('process.env.TZ = "UTC"; process.env["B"] = "1"; delete process.env.C;'), []);
+    assert.deepEqual(keys('process.env.D === "1"; process.env.E == null; f(() => process.env.F);'), ["D", "E", "F"]);
+    assert.deepEqual(keys("const { length } = process.env.NAME;"), ["NAME"]);
+  });
+
+  it("doesn't take a regular expression for a comment", () => {
+    assert.deepEqual(keys('url.replace(/\\/*$/, "");\nprocess.env.A;'), ["A"]);
+    assert.deepEqual(keys("const re = /https?:\\/\\//, a = process.env.A;"), ["A"]);
+    assert.deepEqual(keys("const re = /[/*`\"]/; // process.env.OLD\nprocess.env.A;"), ["A"]);
+    assert.deepEqual(keys("<A x={1}/> // process.env.OLD\n<B y={a / 2} /> {/* process.env.OLD */}\nn / 2; // process.env.OLD"), []);
+  });
+});
+
 describe("scan", () => {
+  it("survives links to a parent folder", () => {
+    const root = project({ ".env.example": "API_URL=\n", "src/a.ts": "process.env.MISSING;\n" });
+    for (const name of ["one", "two", "three"]) symlinkSync(root, join(root, "src", name), "junction");
+    assert.deepEqual(checkEnv({ root, env, scan: true }).undeclared, [{ key: "MISSING", at: ["src/a.ts:1"] }]);
+  });
+
+  it("gives locations relative to each root", () => {
+    const root = project({ ".env.example": "A=\n", "pkg/.env.example": "A=\n", "pkg/a.ts": "process.env.MISSING;\n" });
+    const at = (dir: string) => checkEnv({ root: dir, env, scan: true }).undeclared[0]!.at;
+    assert.deepEqual(at(root), ["pkg/a.ts:1"]);
+    assert.deepEqual(at(join(root, "pkg")), ["a.ts:1"]);
+  });
+
   it("fails when code reads a variable the example doesn't list", () => {
     const root = project({
       ".env.example": "API_URL=\n",

@@ -2,6 +2,15 @@
 
 All notable changes to this project are documented here. This project follows [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- `KEY= # comment` counts as empty, not as set to the comment.
+- A quoted value that ends in a backslash, such as `DIR="C:\dir\"`, and a quote that is never closed no longer hide the variables on the lines after them. Unknown escapes such as `\U` in `"C:\Users"` keep their backslash, like in dotenv.
+- `scan` finds `process.env?.X` and `import.meta.env?.X`, no longer counts `process.env.X = ...` and `delete process.env.X` as reads, and no longer skips the rest of a file after a regular expression such as `/\/*$/`.
+- `scan` no longer hangs on a link to a parent folder, and reports the right location when one process checks several roots.
+
 ## [0.1.1] - 2026-10-22
 
 First published version. 0.1.0 was never published: npm held it as a staged version that could not be released, so the same code ships as 0.1.1.

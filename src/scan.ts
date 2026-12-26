@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
 
 /** Where a variable is read in the source code. */
@@ -37,16 +37,24 @@ const MAX_FILE_SIZE = 1024 * 1024;
 
 const KEY = "[A-Za-z_][A-Za-z0-9_]*";
 const ENV_OBJECT = String.raw`(?:process\.env|import\.meta\.env)`;
-const DOT = new RegExp(String.raw`\b${ENV_OBJECT}\.(${KEY})\b`, "g");
-const BRACKET = new RegExp(String.raw`\b${ENV_OBJECT}\[\s*(["'\`])(${KEY})\1\s*\]`, "g");
-const DESTRUCTURE = new RegExp(String.raw`\{([^{}]*)\}\s*=\s*${ENV_OBJECT}\b`, "g");
-const DYNAMIC = new RegExp(String.raw`\bprocess\.env\[(?!\s*["'\`]${KEY}["'\`]\s*\])`, "g");
+/** `process.env.X = ...` and `delete process.env.X` set or remove a variable, they don't read it. */
+const NOT_DELETE = String.raw`(?<!\bdelete\s+)`;
+const NOT_WRITE = String.raw`(?!\s*=(?!=))`;
+const DOT = new RegExp(String.raw`${NOT_DELETE}\b${ENV_OBJECT}\??\.(${KEY})\b${NOT_WRITE}`, "g");
+const BRACKET = new RegExp(String.raw`${NOT_DELETE}\b${ENV_OBJECT}(?:\?\.)?\[\s*(["'\`])(${KEY})\1\s*\]${NOT_WRITE}`, "g");
+const DESTRUCTURE = new RegExp(String.raw`\{([^{}]*)\}\s*=\s*${ENV_OBJECT}\b(?!\s*(?:\?\.|\.|\[))`, "g");
+const DYNAMIC = new RegExp(String.raw`\bprocess\.env(?:\?\.)?\[(?!\s*["'\`]${KEY}["'\`]\s*\])`, "g");
 const USE_CLIENT = /^(?:\s|\/\/[^\n]*\n|\/\*[\s\S]*?\*\/)*["']use client["']/;
+
+/** A regular expression literal on one line. `/` inside a `[...]` class doesn't end it. */
+const REGEX = /\/(?![*/])(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\[\n])+\//y;
+/** Code before a `/` that makes it start a regular expression, not a division or the end of a JSX tag (`</b>`, `x={1}/>`). */
+const BEFORE_REGEX = /(?:[(,=:[!&|?{;]|=>|\breturn)\s*$/;
 
 /**
  * Blanks out comments (keeping line breaks) so commented-out code doesn't
- * count. Skips over strings and template literals, so `"src/**\/*.ts"` or a
- * URL is never mistaken for a comment.
+ * count. Skips over strings, template literals and regular expressions, so
+ * `"src/**\/*.ts"`, a URL or `/\/*$/` is never mistaken for a comment.
  */
 export function stripComments(code: string): string {
   const out = code.split("");
@@ -80,6 +88,9 @@ export function stripComments(code: string): string {
       const stop = end === -1 ? n : end + 2;
       blank(i, stop);
       i = stop;
+    } else if (c === "/" && BEFORE_REGEX.test(code.slice(Math.max(0, i - 20), i))) {
+      REGEX.lastIndex = i;
+      i += REGEX.exec(code)?.[0].length ?? 1;
     } else if (c === "'" || c === '"') {
       i++;
       while (i < n && code[i] !== c && code[i] !== "\n") i += code[i] === "\\" ? 2 : 1;
@@ -129,6 +140,8 @@ export function scanSource(input: ScanInput): ScanResult {
   const skip = new Set(input.exclude.map((e) => e.replace(/[\\/]+$/, "").split(/[\\/]/).join("/")));
   const isSkipped = (path: string, name: string) => skip.has(name) || skip.has(relative(root, path).split(sep).join("/"));
   const result: ScanResult = { uses: [], dynamicClient: [], files: 0 };
+  // Real paths of the folders being visited, so a link to a parent folder isn't followed forever.
+  const parents: string[] = [];
 
   const visit = (path: string) => {
     let stat;
@@ -141,21 +154,28 @@ export function scanSource(input: ScanInput): ScanResult {
     if (stat.isDirectory()) {
       if (path !== root && isSkipped(path, name)) return;
       let entries: string[];
+      let real: string;
       try {
         entries = readdirSync(path);
+        real = realpathSync(path);
       } catch {
         return;
       }
+      if (parents.includes(real)) return;
+      parents.push(real);
       for (const entry of entries.sort()) visit(join(path, entry));
+      parents.pop();
       return;
     }
     if (!stat.isFile() || !SOURCE.test(name) || /\.d\.[cm]?ts$/.test(name) || /\.min\.js$/.test(name)) return;
     if (stat.size > MAX_FILE_SIZE || isSkipped(path, name)) return;
     const rel = relative(root, path).split(sep).join("/");
-    let hit = cache.get(path);
+    // The result holds locations relative to the root, so another root needs its own.
+    const key = `${root}\0${path}`;
+    let hit = cache.get(key);
     if (!hit || hit.mtimeMs !== stat.mtimeMs || hit.size !== stat.size) {
       hit = { mtimeMs: stat.mtimeMs, size: stat.size, result: findEnvUses(readFileSync(path, "utf8"), rel) };
-      cache.set(path, hit);
+      cache.set(key, hit);
     }
     result.files++;
     result.uses.push(...hit.result.uses);
