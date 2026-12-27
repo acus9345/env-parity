@@ -2,7 +2,7 @@
 
 All notable changes to this project are documented here. This project follows [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.1.2] - 2026-12-27
 
 ### Fixed
 
@@ -23,4 +23,5 @@ First published version. 0.1.0 was never published: npm held it as a staged vers
 - `failOn: "start"` (the default): fail production builds and dev-server starts, only warn on watch-mode rebuilds, preview servers and tests. `"build"`, `"always"` and `"never"` work as before. `shouldFail()` and the `RunKind` type describe the rule.
 - Detection of UTF-16 and BOM-encoded env files, source scanning for undeclared variables, and the Next.js `"use client"` check.
 
+[0.1.2]: https://github.com/acus9345/env-parity/releases/tag/v0.1.2
 [0.1.1]: https://github.com/acus9345/env-parity/releases/tag/v0.1.1
